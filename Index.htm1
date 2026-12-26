@@ -1,0 +1,238 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#173b70">
+<title>素振りカウンター</title>
+<style>
+body {
+  margin:0;
+  padding:24px 16px;
+  background:#f1f4f9;
+  color:#172b4d;
+  font-family:-apple-system,sans-serif;
+  text-align:center;
+}
+h1 {font-size:25px}
+.card {
+  background:white;
+  border-radius:20px;
+  padding:22px;
+  margin:16px auto;
+  max-width:420px;
+  box-shadow:0 3px 12px #0001;
+}
+#count {
+  font-size:76px;
+  font-weight:bold;
+  margin:8px;
+}
+video {
+  width:100%;
+  background:#17202c;
+  border-radius:12px;
+  display:block;
+}
+button {
+  border:0;
+  border-radius:12px;
+  padding:15px;
+  font-size:16px;
+  font-weight:bold;
+  width:100%;
+  margin:5px 0;
+  background:#173b70;
+  color:white;
+}
+button:disabled {opacity:.4}
+.secondary {background:#dce5f2;color:#173b70}
+#status {font-size:14px;color:#52647a}
+</style>
+</head>
+<body>
+
+<h1>⚾ 素振りカウンター</h1>
+
+<div class="card">
+  <div>素振り回数</div>
+  <div id="count">0</div>
+  <div>回</div>
+</div>
+
+<div class="card">
+  <video id="video" autoplay muted playsinline></video>
+  <p id="status">カメラを起動してください</p>
+  <button id="start">📷 カメラ起動</button>
+  <button id="stop" class="secondary" disabled>停止</button>
+  <button id="reset" class="secondary">回数リセット</button>
+</div>
+
+<canvas id="canvas" width="160" height="90" hidden></canvas>
+
+<script>
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d", {willReadFrequently:true});
+const countView = document.getElementById("count");
+const statusView = document.getElementById("status");
+const startButton = document.getElementById("start");
+const stopButton = document.getElementById("stop");
+
+let stream = null;
+let running = false;
+let paused = false;
+let previous = null;
+let count = 0;
+let moving = false;
+let activeFrames = 0;
+let quietFrames = 0;
+let lastCount = 0;
+let animation = 0;
+
+function status(message) {
+  statusView.textContent = message;
+}
+
+function resetMotion() {
+  previous = null;
+  moving = false;
+  activeFrames = 0;
+  quietFrames = 0;
+}
+
+function detect() {
+  if (!running || paused) return;
+
+  animation = requestAnimationFrame(detect);
+
+  if (video.readyState < 2) return;
+
+  ctx.drawImage(video,0,0,160,90);
+  const pixels = ctx.getImageData(0,0,160,90).data;
+
+  let changed = 0;
+  let samples = 0;
+
+  if (previous) {
+    for (let y=4; y<90; y+=4) {
+      for (let x=4; x<160; x+=4) {
+        const i=(y*160+x)*4;
+
+        const a =
+          pixels[i]*0.299 +
+          pixels[i+1]*0.587 +
+          pixels[i+2]*0.114;
+
+        const b =
+          previous[i]*0.299 +
+          previous[i+1]*0.587 +
+          previous[i+2]*0.114;
+
+        if (Math.abs(a-b)>25) changed++;
+        samples++;
+      }
+    }
+  }
+
+  previous = new Uint8ClampedArray(pixels);
+
+  if (!samples) return;
+
+  const motion = changed/samples;
+  const isMoving = motion > 0.075;
+
+  if (isMoving) {
+    activeFrames++;
+    quietFrames=0;
+
+    if (!moving) {
+      moving=true;
+      status("スイングを検知中！");
+    }
+  } else if (moving) {
+    quietFrames++;
+
+    if (quietFrames >= 9) {
+      if (
+        activeFrames >= 3 &&
+        performance.now()-lastCount > 1000
+      ) {
+        count++;
+        countView.textContent=count;
+        lastCount=performance.now();
+        status("1回カウント！次の素振りを待っています");
+      }
+
+      moving=false;
+      activeFrames=0;
+      quietFrames=0;
+    }
+  } else {
+    status("待機中");
+  }
+}
+
+startButton.onclick = async () => {
+  try {
+    startButton.disabled=true;
+    status("カメラを起動しています...");
+
+    stream=await navigator.mediaDevices.getUserMedia({
+      audio:false,
+      video:{
+        facingMode:"environment",
+        width:{ideal:640},
+        height:{ideal:480}
+      }
+    });
+
+    video.srcObject=stream;
+    await video.play();
+
+    running=true;
+    paused=false;
+    resetMotion();
+
+    stopButton.disabled=false;
+    startButton.textContent="計測中";
+    status("計測中！横からバットを映してください");
+
+    detect();
+
+  } catch(error) {
+    startButton.disabled=false;
+    status("カメラを起動できません。Safariのカメラ許可を確認してください。");
+  }
+};
+
+stopButton.onclick = () => {
+  running=false;
+  cancelAnimationFrame(animation);
+
+  if(stream) {
+    stream.getTracks().forEach(track=>track.stop());
+    stream=null;
+  }
+
+  video.srcObject=null;
+  resetMotion();
+
+  startButton.disabled=false;
+  startButton.textContent="📷 カメラ起動";
+  stopButton.disabled=true;
+
+  status("停止しました");
+};
+
+document.getElementById("reset").onclick = () => {
+  count=0;
+  countView.textContent="0";
+  resetMotion();
+  status("回数をリセットしました");
+};
+</script>
+
+</body>
+</html>
